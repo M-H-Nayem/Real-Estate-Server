@@ -199,8 +199,31 @@ app.get("/wishlist", async (req, res) => {
 
 app.post("/wishlist", async (req, res) => {
   const data = req.body;
-  const result = await wishListsCollection.insertOne(data);
-  res.send(result);
+  let {propertyId,userEmail }=data
+  // console.log(propertyId);
+
+try {
+    // Check for existing item
+    const existing = await wishListsCollection.findOne({
+      propertyId,
+      userEmail,
+    });
+
+    if (existing) {
+      return res.status(400).send({ message: "Already added to wishlist!" });
+    }
+
+    // Insert if not exists
+    const result = await wishListsCollection.insertOne(data);
+    res.send(result);
+
+  } catch (error) {
+    console.error("Error adding to wishlist:", error);
+    res.status(500).send({ error: "Internal server error" });
+  }
+
+  // const result = await wishListsCollection.insertOne(data);
+  // res.send(result);
 });
 
 
