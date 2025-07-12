@@ -29,10 +29,11 @@ async function run() {
 
     const db = client.db("Real-Estate"); // database name
     const propertiesCollection = db.collection("All-Properties");
-    const usersCollection = db.collection("users");
-    const soldPropertiesCollection = db.collection("Sold-Properties");
+    const usersCollection = db.collection("Users");
+    // const soldPropertiesCollection = db.collection("Sold-Properties");
     const reviewsCollection = db.collection("Reviews");
     const wishListsCollection = db.collection("Wishlists");
+    const offersCollection = db.collection("Offers");
 
     // Send a ping to confirm a successful connection
     await client.db("admin").command({ ping: 1 });
@@ -45,15 +46,15 @@ async function run() {
       res.send("Real Estate Server Site");
     });
 
-    //  all properties crud operation
+    //  all properties crud operation for agents
     app.get("/properties", async (req, res) => {
-      const {agentEmail ,verified } = req.query;
-      let query = {}
+      const { agentEmail, verified } = req.query;
+      let query = {};
       if (agentEmail) {
-        query={agentEmail}
+        query = { agentEmail };
       }
       if (verified) {
-         query={verification:verified}
+        query = { verification: verified };
       }
       const result = await propertiesCollection
         .find(query)
@@ -128,103 +129,432 @@ async function run() {
       res.send(result);
     });
 
-// sold properties
-// app.get("/sold-properties", async (req, res) => {
-//   const agentEmail = req.query.agentEmail;
+    // sold properties
+    // app.get("/sold-properties", async (req, res) => {
+    //   const agentEmail = req.query.agentEmail;
 
-//   const result = await soldPropertiesCollection
-//     .find({ agentEmail, status: "bought" }) // Only sold properties
-//     .toArray();
+    //   const result = await soldPropertiesCollection
+    //     .find({ agentEmail, status: "bought" }) // Only sold properties
+    //     .toArray();
 
-//   res.send(result);
-//   });
+    //   res.send(result);
+    //   });
 
-
-  // admin status update , --> reject or 
-  app.patch("/properties/:id", async (req, res) => {
-  const { id } = req.params;
-  const { verificationStatus } = req.body;
-console.log(verificationStatus);
-let status =''
-if (verificationStatus==="rejected") {
-  status="Unavailable"
-}
-if (verificationStatus==="verified") {
-  status="Available"
-}
-  const result = await propertiesCollection.updateOne(
-    { _id: new ObjectId(id) },
-    { $set: { verification: verificationStatus ,status } }
-  );
-  res.send(result);
-});
-
-
-// user review
-
-app.get("/reviews/:propertyId", async (req, res) => {
-  const propertyId = req.params.propertyId;
-  const reviews = await reviewsCollection
-    .find({ propertyId })
-    .sort({ timestamp: -1 })
-    .toArray();
-  res.send(reviews);
-});
-
-app.post("/reviews", async (req, res) => {
-  const data = req.body;
-  const result = await reviewsCollection.insertOne(data);
-  res.send(result);
-});
-
-
-// Assuming you have a collection named 'wishlist'
-app.get("/wishlist", async (req, res) => {
-  try {
-    const email = req.query.email;
-
-    // Make sure email is provided
-    if (!email) {
-      return res.status(400).send({ error: "Email is required" });
-    }
-
-    const wishlist = await wishListsCollection.find({ userEmail: email }).toArray();
-    res.send(wishlist);
-  } catch (error) {
-    console.error("Error fetching wishlist:", error);
-    res.status(500).send({ error: "Server error" });
-  }
-});
-
-
-app.post("/wishlist", async (req, res) => {
-  const data = req.body;
-  let {propertyId,userEmail }=data
-  // console.log(propertyId);
-
-try {
-    // Check for existing item
-    const existing = await wishListsCollection.findOne({
-      propertyId,
-      userEmail,
+    //status update by admin, --> reject or
+    app.patch("/properties/:id", async (req, res) => {
+      const { id } = req.params;
+      const { verificationStatus } = req.body;
+      console.log(verificationStatus);
+      let status = "";
+      if (verificationStatus === "rejected") {
+        status = "Unavailable";
+      }
+      if (verificationStatus === "verified") {
+        status = "Available";
+      }
+      const result = await propertiesCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: { verification: verificationStatus, status } }
+      );
+      res.send(result);
     });
 
+    // user section
+
+    app.get("/reviews/:propertyId", async (req, res) => {
+      const propertyId = req.params.propertyId;
+
+      const reviews = await reviewsCollection
+        .find({ propertyId })
+        .sort({ timestamp: -1 })
+        .toArray();
+      res.send(reviews);
+    });
+    app.get("/reviews", async (req, res) => {
+      const { email } = req.query;
+      if (!email) {
+        return res.status(400).send({ error: "Email is required" });
+      }
+      const reviews = await reviewsCollection
+        .find({ reviewerEmail: email })
+        .sort({ timestamp: -1 })
+        .toArray();
+
+      res.send(reviews);
+    });
+
+    app.post("/reviews", async (req, res) => {
+      const data = req.body;
+      const result = await reviewsCollection.insertOne(data);
+      res.send(result);
+    });
+
+    app.delete("/reviews/:id", async (req, res) => {
+      const reviewId = req.params.id;
+
+      try {
+        const result = await reviewsCollection.deleteOne({
+          _id: new ObjectId(reviewId),
+        });
+
+        if (result.deletedCount > 0) {
+          res.status(200).send({
+            message: "Review deleted",
+            deletedCount: result.deletedCount,
+          });
+        } else {
+          res.status(404).send({ message: "Review not found" });
+        }
+      } catch (error) {
+        console.error("Error deleting review:", error);
+        res.status(500).send({ message: "Server error" });
+      }
+    });
+
+    // Assuming you have a collection named 'wishlist'
+    app.get("/wishlist", async (req, res) => {
+      try {
+        const email = req.query.email;
+        // Make sure email is provided
+        if (!email) {
+          return res.status(400).send({ error: "Email is required" });
+        }
+        const wishlist = await wishListsCollection
+          .find({ userEmail: email })
+          .toArray();
+        res.send(wishlist);
+      } catch (error) {
+        console.error("Error fetching wishlist:", error);
+        res.status(500).send({ error: "Server error" });
+      }
+    });
+
+    const { ObjectId } = require("mongodb");
+
+    app.get("/wishlist/:id", async (req, res) => {
+      try {
+        const id = req.params.id;
+        const wishlistItem = await wishListsCollection.findOne({
+          _id: new ObjectId(id),
+        });
+        if (!wishlistItem) {
+          return res.status(404).send({ message: "Wishlist item not found" });
+        }
+        res.send(wishlistItem);
+      } catch (error) {
+        console.error("Error fetching wishlist item:", error);
+        res
+          .status(500)
+          .send({ message: "Failed to fetch wishlist item", error });
+      }
+    });
+
+    app.post("/wishlist", async (req, res) => {
+      const data = req.body;
+      let { propertyId, userEmail } = data;
+      // console.log(propertyId);
+      try {
+        // Check for existing item
+        const existing = await wishListsCollection.findOne({
+          propertyId,
+          userEmail,
+        });
+        if (existing) {
+          return res
+            .status(400)
+            .send({ message: "Already added to wishlist!" });
+        }
+        // Insert if not exists
+        const result = await wishListsCollection.insertOne(data);
+        res.send(result);
+      } catch (error) {
+        console.error("Error adding to wishlist:", error);
+        res.status(500).send({ error: "Internal server error" });
+      }
+    });
+
+    app.delete("/wishlist/:id", async (req, res) => {
+      try {
+        const id = req.params.id;
+        console.log("hihi");
+        const result = await wishListsCollection.deleteOne({
+          _id: new ObjectId(id),
+        });
+        res.send(result);
+      } catch (error) {
+        res.status(500).send({ message: "Deletion failed", error });
+      }
+    });
+
+    //  user api for make an offer
+    app.get("/offers", async (req, res) => {
+      try {
+        let { email } = req.query;
+        let query = {};
+        if (email) {
+          query = { buyerEmail: email };
+        }
+        const result = await offersCollection.find(query).toArray();
+        res.send(result);
+      } catch (error) {
+        console.error("Failed to fetch offers:", error);
+        res.status(500).send({ message: "Internal server error", error });
+      }
+    });
+
+    app.get("/offer/:id", async (req, res) => {
+      try {
+        const offerId = req.params.id;
+        console.log("offer id ", offerId);
+
+        const result = await offersCollection.findOne({
+          _id: new ObjectId(offerId),
+        });
+        res.send(result);
+        //   .aggregate([
+        //     // 🎯 Match the specific offer by _id
+        //     {
+        //       $match: {
+        //         _id: new ObjectId(offerId),
+        //       },
+        //     },
+        //     // 🔄 Join with properties collection to fetch the property details
+
+        //     {
+        //       $lookup: {
+        //         from: "All-Properties", // 🔗 collection to join
+        //         localField: "propertyId", // 🔑 field in offerCollection
+        //         foreignField: "_id", // 🔑 field in properties collection
+        //         as: "propertyDetails", // 📦 joined data goes here as array
+        //       },
+        //     },
+        //     // 🚪 Convert array to object (since only one match expected)
+
+        //     {
+        //       $unwind: "$propertyDetails",
+        //     },
+        //   ])
+        //   .toArray();
+        //   console.log("result ...",result);
+
+        // // ✅ Send the first (and only) result
+        // res.send(result[0]);
+      } catch (error) {
+        console.error("Error in /offer/:id", error);
+        res.status(500).send({
+          message: "Failed to fetch offer with property details",
+          error,
+        });
+      }
+    });
+
+    // app.post("/offers", async (req, res) => {
+    //   try {
+    //     const offer = req.body;
+    //     offer.createdAt = new Date();
+    //     const result = await offersCollection.insertOne(offer);
+    //     res.send(result);
+    //   } catch (err) {
+    //     res.status(500).send({ message: "Failed to submit offer", error: err });
+    //   }
+    // });
+
+    app.post("/offers", async (req, res) => {
+      try {
+        const newOffer = req.body;
+        const { propertyId, buyerEmail } = newOffer;
+
+        // Check if this user already made an offer for this property
+        const existingOffer = await offersCollection.findOne({
+          propertyId,
+          buyerEmail,
+        });
+
+        if (existingOffer) {
+          return res.status(400).send({
+            success: false,
+            message: "You have already made an offer for this property.",
+          });
+        }
+
+        // Insert the new offer
+        // newOffer.status = "pending";
+        // newOffer.createdAt = new Date();
+        const result = await offersCollection.insertOne(newOffer);
+        res.send({ success: true, result });
+      } catch (error) {
+        res
+          .status(500)
+          .send({ success: false, message: "Offer creation failed", error });
+      }
+    });
+
+    app.delete("/offers/:id", async (req, res) => {
+      try {
+        const id = req.params.id;
+
+        const result = await offersCollection.deleteOne({
+          _id: new ObjectId(id),
+        });
+
+        if (result.deletedCount > 0) {
+          res.send({ success: true, message: "Offer deleted successfully." });
+        } else {
+          res.status(404).send({ success: false, message: "Offer not found." });
+        }
+      } catch (error) {
+        res.status(500).send({
+          success: false,
+          message: "Failed to delete the offer.",
+          error: error.message,
+        });
+      }
+    });
+
+    // agent offer vision
+    app.get("/agent/offers", async (req, res) => {
+      const email = req.query.email;
+      const offers = await offersCollection
+        .find({ agentEmail: email })
+        .toArray();
+      res.send(offers);
+    });
+
+    app.patch("/agent/offers/:id", async (req, res) => {
+      const id = req.params.id;
+      const { decision, propertyId } = req.body;
+
+      const result = await offersCollection.updateOne(
+        { _id: new ObjectId(id) },
+        {
+          $set: {
+            status: decision,
+          },
+        }
+      );
+
+      if (decision === "accepted") {
+        // Automatically reject all other offers for the same property
+        await offersCollection.updateMany(
+          {
+            propertyId: propertyId,
+            _id: { $ne: new ObjectId(id) },
+          },
+          {
+            $set: { status: "rejected" },
+          }
+        );
+      }
+
+      res.send(result);
+    });
+
+//  user api's
+
+app.get("/users", async (req, res) => {
+  try {
+    const users = await usersCollection.find().toArray();
+    res.send(users);
+  } catch (error) {
+    res.status(500).send({ message: "Failed to fetch users", error });
+  }
+});
+
+app.get("/users/:email", async (req, res) => {
+  try {
+    const email = req.params.email;
+    const result = await usersCollection.findOne({ email });
+    if (!result) return res.status(404).send({ message: "User not found" });
+    res.send(result);
+  } catch (error) {
+    res.status(500).send({ message: "Failed to get user", error });
+  }
+});
+
+
+app.post("/users", async (req, res) => {
+  try {
+    const user = req.body;
+    const existing = await usersCollection.findOne({ email: user.email });
+
     if (existing) {
-      return res.status(400).send({ message: "Already added to wishlist!" });
+      return res.status(400).send({ message: "User already exists" });
     }
 
-    // Insert if not exists
-    const result = await wishListsCollection.insertOne(data);
+    const result = await usersCollection.insertOne(user);
     res.send(result);
-
   } catch (error) {
-    console.error("Error adding to wishlist:", error);
-    res.status(500).send({ error: "Internal server error" });
+    res.status(500).send({ message: "Failed to save user", error });
   }
-
-  // const result = await wishListsCollection.insertOne(data);
-  // res.send(result);
 });
+
+
+app.patch("/users/role/:id", async (req, res) => {
+  const id = req.params.id;
+  const { role } = req.body;
+
+  try {
+    const result = await usersCollection.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: { role } }
+    );
+    res.send(result);
+  } catch (error) {
+    res.status(500).send({ message: "Role update failed", error });
+  }
+});
+
+app.patch("/users/fraud/:id", async (req, res) => {
+  const id = req.params.id;
+  const { email } = req.body;
+
+  try {
+    const updateUser = await usersCollection.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: { fraud: true } }
+    );
+
+    const deleteProperties = await propertiesCollection.deleteMany({
+      agentEmail: email,
+    });
+
+    res.send({ updateUser, deletedProperties: deleteProperties });
+  } catch (error) {
+    res.status(500).send({ message: "Fraud marking failed", error });
+  }
+});
+
+
+app.delete("/users/:id", async (req, res) => {
+  const id = req.params.id;
+  const { email } = req.query;
+
+  try {
+    const deleteResult = await usersCollection.deleteOne({
+      _id: new ObjectId(id),
+    });
+
+    // Optional: Also remove from Firebase Auth using Admin SDK
+    // await admin.auth().getUserByEmail(email).then(user => admin.auth().deleteUser(user.uid));
+
+    res.send({ success: true, deleteResult });
+  } catch (error) {
+    res.status(500).send({ success: false, message: "Failed to delete user", error });
+  }
+});
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
