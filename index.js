@@ -1,7 +1,9 @@
 const express = require("express");
 const cors = require("cors");
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
+const { default: Stripe } = require("stripe");
 require("dotenv").config();
+const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -172,11 +174,13 @@ async function run() {
     });
     app.get("/reviews", async (req, res) => {
       const { email } = req.query;
-      if (!email) {
-        return res.status(400).send({ error: "Email is required" });
+      let query = {};
+
+      if (email) {
+        query = { reviewerEmail: email };
       }
       const reviews = await reviewsCollection
-        .find({ reviewerEmail: email })
+        .find(query)
         .sort({ timestamp: -1 })
         .toArray();
 
@@ -302,6 +306,20 @@ async function run() {
       }
     });
 
+    app.get("/offers/sold", async (req, res) => {
+  const agentEmail = req.query.agentEmail;
+  try {
+    const soldOffers = await offersCollection
+      .find({ agentEmail, status: "bought" })
+      .sort({ buyingDate: -1 })
+      .toArray();
+
+    res.send(soldOffers);
+  } catch (error) {
+    res.status(500).send({ message: "Failed to load sold properties", error });
+  }
+});
+
     app.get("/offer/:id", async (req, res) => {
       try {
         const offerId = req.params.id;
@@ -311,34 +329,6 @@ async function run() {
           _id: new ObjectId(offerId),
         });
         res.send(result);
-        //   .aggregate([
-        //     // 🎯 Match the specific offer by _id
-        //     {
-        //       $match: {
-        //         _id: new ObjectId(offerId),
-        //       },
-        //     },
-        //     // 🔄 Join with properties collection to fetch the property details
-
-        //     {
-        //       $lookup: {
-        //         from: "All-Properties", // 🔗 collection to join
-        //         localField: "propertyId", // 🔑 field in offerCollection
-        //         foreignField: "_id", // 🔑 field in properties collection
-        //         as: "propertyDetails", // 📦 joined data goes here as array
-        //       },
-        //     },
-        //     // 🚪 Convert array to object (since only one match expected)
-
-        //     {
-        //       $unwind: "$propertyDetails",
-        //     },
-        //   ])
-        //   .toArray();
-        //   console.log("result ...",result);
-
-        // // ✅ Send the first (and only) result
-        // res.send(result[0]);
       } catch (error) {
         console.error("Error in /offer/:id", error);
         res.status(500).send({
@@ -449,99 +439,166 @@ async function run() {
       res.send(result);
     });
 
-//  user api's
+    //  user api's
 
-app.get("/users", async (req, res) => {
-  try {
-    const users = await usersCollection.find().toArray();
-    res.send(users);
-  } catch (error) {
-    res.status(500).send({ message: "Failed to fetch users", error });
-  }
-});
-
-app.get("/users/:email", async (req, res) => {
-  try {
-    const email = req.params.email;
-    const result = await usersCollection.findOne({ email });
-    if (!result) return res.status(404).send({ message: "User not found" });
-    res.send(result);
-  } catch (error) {
-    res.status(500).send({ message: "Failed to get user", error });
-  }
-});
-
-
-app.post("/users", async (req, res) => {
-  try {
-    const user = req.body;
-    const existing = await usersCollection.findOne({ email: user.email });
-
-    if (existing) {
-      return res.status(400).send({ message: "User already exists" });
-    }
-
-    const result = await usersCollection.insertOne(user);
-    res.send(result);
-  } catch (error) {
-    res.status(500).send({ message: "Failed to save user", error });
-  }
-});
-
-
-app.patch("/users/role/:id", async (req, res) => {
-  const id = req.params.id;
-  const { role } = req.body;
-
-  try {
-    const result = await usersCollection.updateOne(
-      { _id: new ObjectId(id) },
-      { $set: { role } }
-    );
-    res.send(result);
-  } catch (error) {
-    res.status(500).send({ message: "Role update failed", error });
-  }
-});
-
-app.patch("/users/fraud/:id", async (req, res) => {
-  const id = req.params.id;
-  const { email } = req.body;
-
-  try {
-    const updateUser = await usersCollection.updateOne(
-      { _id: new ObjectId(id) },
-      { $set: { fraud: true } }
-    );
-
-    const deleteProperties = await propertiesCollection.deleteMany({
-      agentEmail: email,
+    app.get("/users", async (req, res) => {
+      try {
+        const users = await usersCollection.find().toArray();
+        res.send(users);
+      } catch (error) {
+        res.status(500).send({ message: "Failed to fetch users", error });
+      }
     });
 
-    res.send({ updateUser, deletedProperties: deleteProperties });
-  } catch (error) {
-    res.status(500).send({ message: "Fraud marking failed", error });
-  }
-});
-
-
-app.delete("/users/:id", async (req, res) => {
-  const id = req.params.id;
-  const { email } = req.query;
-
-  try {
-    const deleteResult = await usersCollection.deleteOne({
-      _id: new ObjectId(id),
+    app.get("/users/:email", async (req, res) => {
+      try {
+        const email = req.params.email;
+        const result = await usersCollection.findOne({ email });
+        if (!result) return res.status(404).send({ message: "User not found" });
+        res.send(result);
+      } catch (error) {
+        res.status(500).send({ message: "Failed to get user", error });
+      }
     });
 
-    // Optional: Also remove from Firebase Auth using Admin SDK
-    // await admin.auth().getUserByEmail(email).then(user => admin.auth().deleteUser(user.uid));
+    app.post("/users", async (req, res) => {
+      try {
+        const user = req.body;
+        const existing = await usersCollection.findOne({ email: user.email });
 
-    res.send({ success: true, deleteResult });
-  } catch (error) {
-    res.status(500).send({ success: false, message: "Failed to delete user", error });
-  }
-});
+        if (existing) {
+          return res.status(400).send({ message: "User already exists" });
+        }
+
+        const result = await usersCollection.insertOne(user);
+        res.send(result);
+      } catch (error) {
+        res.status(500).send({ message: "Failed to save user", error });
+      }
+    });
+
+    app.patch("/users/role/:id", async (req, res) => {
+      const id = req.params.id;
+      const { role } = req.body;
+
+      try {
+        const result = await usersCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { role } }
+        );
+        res.send(result);
+      } catch (error) {
+        res.status(500).send({ message: "Role update failed", error });
+      }
+    });
+
+    // app.patch("/users/fraud/:id", async (req, res) => {
+    //   const id = req.params.id;
+    //   const { email } = req.body;
+
+    //   try {
+    //     const updateUser = await usersCollection.updateOne(
+    //       { _id: new ObjectId(id) },
+    //       { $set: { fraud: true } }
+    //     );
+
+    //     const deleteProperties = await propertiesCollection.deleteMany({
+    //       agentEmail: email,
+    //     });
+
+    //     res.send({ updateUser, deletedProperties: deleteProperties });
+    //   } catch (error) {
+    //     res.status(500).send({ message: "Fraud marking failed", error });
+    //   }
+    // });
+
+    // PATCH: Mark an agent as fraud
+    app.patch("/users/fraud/:id", async (req, res) => {
+      const id = req.params.id;
+
+      try {
+        // 1. Update user role to fraud
+        const updateUser = await usersCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { role: "fraud" } }
+        );
+
+        // 2. Remove all properties added by this agent from All Properties
+        const agent = await usersCollection.findOne({ _id: new ObjectId(id) });
+        const removeProperties = await propertiesCollection.deleteMany({
+          agentEmail: agent.email,
+        });
+
+        res.send({
+          message: "User marked as fraud and properties removed.",
+          updateUser,
+          removeProperties,
+        });
+      } catch (error) {
+        res.status(500).send({ message: "Failed to mark as fraud", error });
+      }
+    });
+
+    app.delete("/users/:id", async (req, res) => {
+      const id = req.params.id;
+      const { email } = req.query;
+
+      try {
+        const deleteResult = await usersCollection.deleteOne({
+          _id: new ObjectId(id),
+        });
+
+        // Optional: Also remove from Firebase Auth using Admin SDK
+        // await admin.auth().getUserByEmail(email).then(user => admin.auth().deleteUser(user.uid));
+
+        res.send({ success: true, deleteResult });
+      } catch (error) {
+        res
+          .status(500)
+          .send({ success: false, message: "Failed to delete user", error });
+      }
+    });
+
+    //  stripe payment Api s
+
+    app.post("/create-payment-intent", async (req, res) => {
+      const { price } = req.body;
+      console.log("up", price);
+
+      const amount = parseInt(price * 100); // Stripe uses cents
+
+      try {
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount,
+          currency: "usd",
+          payment_method_types: ["card"],
+        });
+        console.log("payment done", paymentIntent);
+        res.send({
+          clientSecret: paymentIntent.client_secret,
+        });
+
+        // res.send(paymentIntent)
+      } catch (error) {
+        res.status(500).send({ message: "Stripe error", error });
+      }
+    });
+
+    app.patch("/offers/payment", async (req, res) => {
+      const { offerId, transactionId, status } = req.body;
+
+      const result = await offersCollection.updateOne(
+        { _id: new ObjectId(offerId) },
+        {
+          $set: {
+            status,
+            transactionId,
+          },
+        }
+      );
+
+      res.send(result);
+    });
 
 
 
