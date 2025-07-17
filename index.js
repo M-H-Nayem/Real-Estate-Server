@@ -30,7 +30,7 @@ async function run() {
     await client.connect();
 
     const db = client.db("Real-Estate"); // database name
-    const propertiesCollection = db.collection("All-Properties");
+    const propertiesCollection = db.collection("Properties");
     const usersCollection = db.collection("Users");
     // const soldPropertiesCollection = db.collection("Sold-Properties");
     const reviewsCollection = db.collection("Reviews");
@@ -49,21 +49,44 @@ async function run() {
     });
 
     //  all properties crud operation for agents
-    app.get("/properties", async (req, res) => {
-      const { agentEmail, verified } = req.query;
-      let query = {};
-      if (agentEmail) {
-        query = { agentEmail };
-      }
-      if (verified) {
-        query = { verification: verified };
-      }
-      const result = await propertiesCollection
-        .find(query)
-        .sort({ createdAt: -1 })
-        .toArray();
-      res.send(result);
-    });
+   app.get("/properties", async (req, res) => {
+  const { agentEmail, verified, location,sort  } = req.query;
+
+  let query = {};
+
+  if (agentEmail) {
+    query.agentEmail = agentEmail;
+  }
+
+  if (verified) {
+    query.verification = verified;
+  }
+  console.log('location',location);
+
+  if (location) {
+    // Case-insensitive regex for partial match in location
+    query.location = { $regex: location, $options: "i" };
+  }
+
+  console.log('sort...',sort);
+
+  let sortOption = { createdAt: -1 };
+  if (sort === "low") {
+    sortOption = { minPrice: 1 };
+  } else if (sort === "high") {
+    sortOption = { maxPrice: -1 };
+  }
+  try {
+    const result = await propertiesCollection
+      .find(query)
+      .sort(sortOption)
+      .toArray();
+
+    res.send(result);
+  } catch (err) {
+    res.status(500).send({ message: "Failed to fetch properties", error: err });
+  }
+});
 
     app.get("/properties/:id", async (req, res) => {
       try {
@@ -131,16 +154,18 @@ async function run() {
       res.send(result);
     });
 
-    // sold properties
-    // app.get("/sold-properties", async (req, res) => {
-    //   const agentEmail = req.query.agentEmail;
-
-    //   const result = await soldPropertiesCollection
-    //     .find({ agentEmail, status: "bought" }) // Only sold properties
-    //     .toArray();
-
-    //   res.send(result);
-    //   });
+   app.patch("/properties/sold/:id", async (req, res) => {
+  try {
+    const propertyId = req.params.id;
+    const result = await propertiesCollection.updateOne(
+      { _id: new ObjectId(propertyId) },
+      { $set: { verification: "Sold" } }
+    );
+    res.send(result);
+  } catch (error) {
+    res.status(500).send({ message: "Failed to update property status", error });
+  }
+});
 
     //status update by admin, --> reject or
     app.patch("/properties/:id", async (req, res) => {
@@ -307,18 +332,20 @@ async function run() {
     });
 
     app.get("/offers/sold", async (req, res) => {
-  const agentEmail = req.query.agentEmail;
-  try {
-    const soldOffers = await offersCollection
-      .find({ agentEmail, status: "bought" })
-      .sort({ buyingDate: -1 })
-      .toArray();
+      const agentEmail = req.query.agentEmail;
+      try {
+        const soldOffers = await offersCollection
+          .find({ agentEmail, status: "bought" })
+          .sort({ buyingDate: -1 })
+          .toArray();
 
-    res.send(soldOffers);
-  } catch (error) {
-    res.status(500).send({ message: "Failed to load sold properties", error });
-  }
-});
+        res.send(soldOffers);
+      } catch (error) {
+        res
+          .status(500)
+          .send({ message: "Failed to load sold properties", error });
+      }
+    });
 
     app.get("/offer/:id", async (req, res) => {
       try {
@@ -337,17 +364,6 @@ async function run() {
         });
       }
     });
-
-    // app.post("/offers", async (req, res) => {
-    //   try {
-    //     const offer = req.body;
-    //     offer.createdAt = new Date();
-    //     const result = await offersCollection.insertOne(offer);
-    //     res.send(result);
-    //   } catch (err) {
-    //     res.status(500).send({ message: "Failed to submit offer", error: err });
-    //   }
-    // });
 
     app.post("/offers", async (req, res) => {
       try {
@@ -401,6 +417,8 @@ async function run() {
       }
     });
 
+    
+
     // agent offer vision
     app.get("/agent/offers", async (req, res) => {
       const email = req.query.email;
@@ -413,7 +431,6 @@ async function run() {
     app.patch("/agent/offers/:id", async (req, res) => {
       const id = req.params.id;
       const { decision, propertyId } = req.body;
-
       const result = await offersCollection.updateOne(
         { _id: new ObjectId(id) },
         {
@@ -422,7 +439,6 @@ async function run() {
           },
         }
       );
-
       if (decision === "accepted") {
         // Automatically reject all other offers for the same property
         await offersCollection.updateMany(
@@ -464,10 +480,13 @@ async function run() {
     app.post("/users", async (req, res) => {
       try {
         const user = req.body;
-        const existing = await usersCollection.findOne({ email: user.email });
+        const existing = await usersCollection.findOne({
+          email: user.email,
+          by: user.by,
+        });
 
         if (existing) {
-          return res.status(400).send({ message: "User already exists" });
+          return res.status(200).send({ message: "User already exists", });
         }
 
         const result = await usersCollection.insertOne(user);
@@ -492,27 +511,6 @@ async function run() {
       }
     });
 
-    // app.patch("/users/fraud/:id", async (req, res) => {
-    //   const id = req.params.id;
-    //   const { email } = req.body;
-
-    //   try {
-    //     const updateUser = await usersCollection.updateOne(
-    //       { _id: new ObjectId(id) },
-    //       { $set: { fraud: true } }
-    //     );
-
-    //     const deleteProperties = await propertiesCollection.deleteMany({
-    //       agentEmail: email,
-    //     });
-
-    //     res.send({ updateUser, deletedProperties: deleteProperties });
-    //   } catch (error) {
-    //     res.status(500).send({ message: "Fraud marking failed", error });
-    //   }
-    // });
-
-    // PATCH: Mark an agent as fraud
     app.patch("/users/fraud/:id", async (req, res) => {
       const id = req.params.id;
 
@@ -599,26 +597,6 @@ async function run() {
 
       res.send(result);
     });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   } finally {
     // Ensures that the client will close when you finish/error
     // await client.close();
