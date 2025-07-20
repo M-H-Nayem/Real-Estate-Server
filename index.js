@@ -2,6 +2,7 @@ const express = require("express");
 const cors = require("cors");
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 const { default: Stripe } = require("stripe");
+const jwt = require("jsonwebtoken");
 require("dotenv").config();
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 
@@ -24,24 +25,56 @@ const client = new MongoClient(uri, {
 
 async function run() {
   try {
-    // let propertiesCollection = client.db("All-Properties").collection("Properties")
-
-    // Connect the client to the server	(optional starting in v4.7)
-    await client.connect();
-
     const db = client.db("Real-Estate"); // database name
     const propertiesCollection = db.collection("Properties");
     const usersCollection = db.collection("Users");
-    // const soldPropertiesCollection = db.collection("Sold-Properties");
     const reviewsCollection = db.collection("Reviews");
     const wishListsCollection = db.collection("Wishlists");
     const offersCollection = db.collection("Offers");
 
-    // Send a ping to confirm a successful connection
-    await client.db("admin").command({ ping: 1 });
-    console.log(
-      "Pinged your deployment. You successfully connected to MongoDB!"
-    );
+    const verifyToken = (req, res, next) => {
+      const authHeader = req.headers.authorization;
+      
+      if (!authHeader) return res.status(401).send({ message: "Unauthorized" });
+      const token = authHeader.split(" ")[1];
+      
+      console.log("token ", token);
+
+      jwt.verify(token, process.env.ACCESS_TOKEN_SECRET, (err, decoded) => {
+        if (err) return res.status(403).send({ message: "Forbidden" });
+        req.decoded = decoded;
+        console.log(req.decoded);
+        next();
+      });
+    };
+
+
+
+const verifyEmail = (req, res, next) => {
+  const decodedEmail = req.decoded?.email;
+
+  const email = req.query?.email || req.query?.agentEmail;
+// const {email} = req.body;
+  console.log(email);
+
+  if (!email) {
+    return next();
+  }
+
+  // ✅ If token has no email or mismatch, block
+  if (!decodedEmail || decodedEmail !== email) {
+    return res.status(403).send({ message: "forbidden email mismatch" });
+  }
+
+  next(); // ✅ emails match, allow route to continue
+};
+
+    app.post("/jwt", async (req, res) => {
+      const user = req.body; // expects: { email: "user@gmail.com" }
+      const token = jwt.sign(user, process.env.ACCESS_TOKEN_SECRET);
+      // console.log('jwt token',token);
+      res.send({ token });
+    });
 
     // main
     app.get("/", (req, res) => {
@@ -49,46 +82,47 @@ async function run() {
     });
 
     //  all properties crud operation for agents
-   app.get("/properties", async (req, res) => {
-  const { agentEmail, verified, location,sort  } = req.query;
+    app.get("/properties", async (req, res) => {
+      const { agentEmail, verified, location, sort } = req.query;
+      let query = {};
 
-  let query = {};
+      if (agentEmail) {
+        query.agentEmail = agentEmail;
+      }
 
-  if (agentEmail) {
-    query.agentEmail = agentEmail;
-  }
+      if (verified) {
+        query.verification = verified;
+      }
+      console.log("location", location);
 
-  if (verified) {
-    query.verification = verified;
-  }
-  console.log('location',location);
+      if (location) {
+        // Case-insensitive regex for partial match in location
+        query.location = { $regex: location, $options: "i" };
+      }
 
-  if (location) {
-    // Case-insensitive regex for partial match in location
-    query.location = { $regex: location, $options: "i" };
-  }
+      console.log("sort...", sort);
 
-  console.log('sort...',sort);
+      let sortOption = { createdAt: -1 };
+      if (sort === "low") {
+        sortOption = { minPrice: 1 };
+      } else if (sort === "high") {
+        sortOption = { maxPrice: -1 };
+      }
+      try {
+        const result = await propertiesCollection
+          .find(query)
+          .sort(sortOption)
+          .toArray();
 
-  let sortOption = { createdAt: -1 };
-  if (sort === "low") {
-    sortOption = { minPrice: 1 };
-  } else if (sort === "high") {
-    sortOption = { maxPrice: -1 };
-  }
-  try {
-    const result = await propertiesCollection
-      .find(query)
-      .sort(sortOption)
-      .toArray();
+        res.send(result);
+      } catch (err) {
+        res
+          .status(500)
+          .send({ message: "Failed to fetch properties", error: err });
+      }
+    });
 
-    res.send(result);
-  } catch (err) {
-    res.status(500).send({ message: "Failed to fetch properties", error: err });
-  }
-});
-
-    app.get("/properties/:id", async (req, res) => {
+    app.get("/properties/:id",verifyToken, async (req, res) => {
       try {
         const propertyId = req.params.id;
         const query = { _id: new ObjectId(propertyId) };
@@ -105,6 +139,13 @@ async function run() {
           .status(500)
           .send({ message: "Failed to fetch property", error: error.message });
       }
+    });
+    app.get("/advertised-properties", async (req, res) => {
+      const result = await propertiesCollection
+        .find({ advertised: true, verification: "verified" })
+        .sort({ createdAt: -1 })
+        .toArray();
+      res.send(result);
     });
 
     app.post("/properties", async (req, res) => {
@@ -154,18 +195,20 @@ async function run() {
       res.send(result);
     });
 
-   app.patch("/properties/sold/:id", async (req, res) => {
-  try {
-    const propertyId = req.params.id;
-    const result = await propertiesCollection.updateOne(
-      { _id: new ObjectId(propertyId) },
-      { $set: { verification: "Sold" } }
-    );
-    res.send(result);
-  } catch (error) {
-    res.status(500).send({ message: "Failed to update property status", error });
-  }
-});
+    app.patch("/properties/sold/:id", async (req, res) => {
+      try {
+        const propertyId = req.params.id;
+        const result = await propertiesCollection.updateOne(
+          { _id: new ObjectId(propertyId) },
+          { $set: { verification: "Sold" } }
+        );
+        res.send(result);
+      } catch (error) {
+        res
+          .status(500)
+          .send({ message: "Failed to update property status", error });
+      }
+    });
 
     //status update by admin, --> reject or
     app.patch("/properties/:id", async (req, res) => {
@@ -185,10 +228,35 @@ async function run() {
       );
       res.send(result);
     });
+    app.patch("/properties/advertise/:id", async (req, res) => {
+      try {
+        const id = req.params.id;
+        const result = await propertiesCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { advertised: true } }
+        );
+        res.send(result);
+      } catch (error) {
+        res.status(500).send({ message: "Failed to advertise", error });
+      }
+    });
 
     // user section
 
-    app.get("/reviews/:propertyId", async (req, res) => {
+    app.get("/reviews/latest", async (req, res) => {
+      try {
+        const reviews = await reviewsCollection
+          .find({})
+          .sort({ timestamp: -1 }) // Sort by latest
+          .limit(3)
+          .toArray();
+        res.send(reviews);
+      } catch (error) {
+        res.status(500).send({ message: "Failed to fetch reviews", error });
+      }
+    });
+
+    app.get("/reviews/:propertyId",verifyToken, async (req, res) => {
       const propertyId = req.params.propertyId;
 
       const reviews = await reviewsCollection
@@ -197,7 +265,7 @@ async function run() {
         .toArray();
       res.send(reviews);
     });
-    app.get("/reviews", async (req, res) => {
+    app.get("/reviews",verifyToken, async (req, res) => {
       const { email } = req.query;
       let query = {};
 
@@ -241,7 +309,7 @@ async function run() {
     });
 
     // Assuming you have a collection named 'wishlist'
-    app.get("/wishlist", async (req, res) => {
+    app.get("/wishlist",verifyToken, async (req, res) => {
       try {
         const email = req.query.email;
         // Make sure email is provided
@@ -260,7 +328,7 @@ async function run() {
 
     const { ObjectId } = require("mongodb");
 
-    app.get("/wishlist/:id", async (req, res) => {
+    app.get("/wishlist/:id",verifyToken, async (req, res) => {
       try {
         const id = req.params.id;
         const wishlistItem = await wishListsCollection.findOne({
@@ -316,7 +384,7 @@ async function run() {
     });
 
     //  user api for make an offer
-    app.get("/offers", async (req, res) => {
+    app.get("/offers",verifyToken, async (req, res) => {
       try {
         let { email } = req.query;
         let query = {};
@@ -331,7 +399,7 @@ async function run() {
       }
     });
 
-    app.get("/offers/sold", async (req, res) => {
+    app.get("/offers/sold",verifyToken, async (req, res) => {
       const agentEmail = req.query.agentEmail;
       try {
         const soldOffers = await offersCollection
@@ -347,7 +415,7 @@ async function run() {
       }
     });
 
-    app.get("/offer/:id", async (req, res) => {
+    app.get("/offer/:id",verifyToken, async (req, res) => {
       try {
         const offerId = req.params.id;
         console.log("offer id ", offerId);
@@ -417,10 +485,8 @@ async function run() {
       }
     });
 
-    
-
     // agent offer vision
-    app.get("/agent/offers", async (req, res) => {
+    app.get("/agent/offers",verifyToken, async (req, res) => {
       const email = req.query.email;
       const offers = await offersCollection
         .find({ agentEmail: email })
@@ -457,7 +523,7 @@ async function run() {
 
     //  user api's
 
-    app.get("/users", async (req, res) => {
+    app.get("/users",verifyToken, async (req, res) => {
       try {
         const users = await usersCollection.find().toArray();
         res.send(users);
@@ -466,7 +532,7 @@ async function run() {
       }
     });
 
-    app.get("/users/:email", async (req, res) => {
+    app.get("/users/:email",verifyToken, async (req, res) => {
       try {
         const email = req.params.email;
         const result = await usersCollection.findOne({ email });
@@ -486,7 +552,7 @@ async function run() {
         });
 
         if (existing) {
-          return res.status(200).send({ message: "User already exists", });
+          return res.status(200).send({ message: "User already exists" });
         }
 
         const result = await usersCollection.insertOne(user);
